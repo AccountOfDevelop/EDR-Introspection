@@ -2,6 +2,7 @@
 #include "catch.hpp"
 #include "testUtils.h"
 
+
 struct ETWTestEventListener : Catch::TestEventListenerBase {
     using TestEventListenerBase::TestEventListenerBase;
 

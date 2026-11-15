@@ -1,5 +1,3 @@
-#undef CATCH_CONFIG_FAST_COMPILE
-
 #include <krabs.hpp>
 #include "catch.hpp"
 
@@ -346,6 +344,7 @@ TEST_CASE("MitigationsTest: Verify Mitigations and Signing Levels", "[mitigation
     SECTION("Check ACG mitigations with LoadLibrary and QueueUserAPC2") {
         MitigationsTestProcess p;
         REQUIRE(p.Start("n", "a", "n") == 0);
+        // TODO: this only works about 30% of the time, why?
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, QUEUE_USER_APC2, false, debug) == true);
     }
 
