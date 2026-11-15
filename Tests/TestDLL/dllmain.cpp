@@ -17,7 +17,7 @@ TRACELOGGING_DEFINE_PROVIDER(
 );
 
 UINT PID = 0;
-const SIZE_T MSG_LEN = 1024;
+const SIZE_T MSG_LEN = 1024; // safe for wsprintfA (auto-truncates at 1024 buffer)
 
 UINT64 get_ns_time() {
     auto now = std::chrono::system_clock::now();
@@ -68,16 +68,14 @@ NTSTATUS NTAPI Hook_NtOpenProcess(
 	POBJECT_ATTRIBUTES ObjectAttributes,
 	CLIENT_ID*         ClientId
 ) {
-	UINT64 ns = get_ns_time();
-	char msg[MSG_LEN] = { 0 };
-	int tpid = (int)(ClientId ? (ULONG_PTR)ClientId->UniqueProcess : 0);
-	if (tpid >= 4 && tpid <= 0xFFFFFF) { // only log events for valid process handles
-		_snprintf_s(msg, sizeof(msg), _TRUNCATE,
-			"NtOpenProcess with access 0x%lx",
-			static_cast<LONG>(DesiredAccess));
-		emit_etw_msg_ns(msg, tpid, ns);
-	}
-	return TrueNtOpenProcess(ProcessHandle, DesiredAccess, ObjectAttributes, ClientId);
+    UINT64 ns = get_ns_time();
+    int tpid = (int)(ClientId ? (ULONG_PTR)ClientId->UniqueProcess : 0);
+    if (tpid >= 4 && tpid <= 0xFFFFFF) { // only log events for valid process handles
+        char msg[MSG_LEN];
+        wsprintfA(msg, "NtOpenProcess with access 0x%lx", static_cast<LONG>(DesiredAccess));
+        emit_etw_msg_ns(msg, tpid, ns);
+    }
+    return TrueNtOpenProcess(ProcessHandle, DesiredAccess, ObjectAttributes, ClientId);
 }
 
 // local or remote trigger, but only valid when called from a thread current process
