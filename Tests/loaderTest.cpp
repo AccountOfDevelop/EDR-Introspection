@@ -264,7 +264,7 @@ TEST_CASE("GetThreadForExecutor: Get best thread for QueueAPC2", "[hooker][getth
     REQUIRE(optThread.score == 100); // this can vary, higher CPU frequency -> less time in busy work and thus smaller chance to be actually running
 }
 
-TEST_CASE("MitigationsTest: Verify Mitigations and Signing Levels", "[mitigations][signing]") {
+TEST_CASE("MitigationsTest: Signing levels behaviour", "[mitigations][signing]") {
 
     SECTION("Check MicrosoftSignedOnly mitigations") {
         // start mitigations test process with MicrosoftSignedOnly
@@ -314,11 +314,39 @@ TEST_CASE("MitigationsTest: Verify Mitigations and Signing Levels", "[mitigation
         MitigationsTestProcess p;
         REQUIRE(p.Start("n", "a", "t") == ERROR_DYNAMIC_CODE_BLOCKED);
     }
+}
+
+TEST_CASE("MitigationsTest: Signing level stripping", "[bypass][signing]") {
+
+    SECTION("Check Signing mitigations stripping") {
+        // start mitigations test process with MicrosoftSignedOnly
+        MitigationsTestProcess p;
+        REQUIRE(p.Start("m", "n", "n") == 0);
+
+        // verify that the child process has the expected mitigations and signing level
+        PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY signaturePolicy = { 0 };
+        REQUIRE(GetProcessMitigationPolicy(p.hProcess, ProcessSignaturePolicy, &signaturePolicy, sizeof(signaturePolicy)));
+        REQUIRE(signaturePolicy.MicrosoftSignedOnly == 1);
+        REQUIRE(signaturePolicy.StoreSignedOnly == 0);
+        REQUIRE(signaturePolicy.MitigationOptIn == 1);
+
+        // check dll loading with LoadLibrary does NOT work (due to signing levels)
+        REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, CREATE_REMOTE_THREAD, false, debug) == false);
+
+        // start kdu -pss to strip signing level requirements
+        // TODO start
+        // TODO require
+
+        // check dll loading with LoadLibrary does NOT work (due to signing levels)
+        REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, CREATE_REMOTE_THREAD, false, debug) == true);
+    }
+}
+
+TEST_CASE("MitigationsTest: ACG process mitigation behaviour", "[mitigations][acg]") {
+    MitigationsTestProcess p;
+    REQUIRE(p.Start("n", "a", "n") == 0);
 
     SECTION("Check ACG mitigations external alloc") {
-        MitigationsTestProcess p;
-        REQUIRE(p.Start("n", "a", "n") == 0);
-
         // verify that RW->RX works from external even with ACG
         LPVOID remoteAddr = VirtualAllocEx(p.hProcess, NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         REQUIRE(remoteAddr != NULL);
@@ -330,39 +358,27 @@ TEST_CASE("MitigationsTest: Verify Mitigations and Signing Levels", "[mitigation
     }
 
     SECTION("Check ACG mitigations with LoadLibrary and CreateRemoteThread") {
-        MitigationsTestProcess p;
-        REQUIRE(p.Start("n", "a", "n") == 0);
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, CREATE_REMOTE_THREAD, false, debug) == true);
     }
 
     SECTION("Check ACG mitigations with LoadLibrary and HijackThread") {
-        MitigationsTestProcess p;
-        REQUIRE(p.Start("n", "a", "n") == 0);
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, HIJACK_THREAD, false, debug) == true);
     }
 
     SECTION("Check ACG mitigations with LoadLibrary and QueueUserAPC2") {
-        MitigationsTestProcess p;
-        REQUIRE(p.Start("n", "a", "n") == 0);
         // TODO: this only works about 30% of the time, why?
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, QUEUE_USER_APC2, false, debug) == true);
     }
 
     SECTION("Check ACG mitigations with LoadLibrary and Threadless") {
-        MitigationsTestProcess p;
-        REQUIRE(p.Start("n", "a", "n") == 0);
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, THREADLESS_INJECTION, false, debug) == true);
     }
 
     SECTION("Check ACG mitigations with HostMapped and CreateRemoteThread") {
-        MitigationsTestProcess p;
-        REQUIRE(p.Start("n", "a", "n") == 0);
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, HOSTMAPPED_INJECTION, CREATE_REMOTE_THREAD, false, debug) == true);
     }
 
     SECTION("Check ACG mitigations with Reflective and CreateRemoteThread") {
-        MitigationsTestProcess p;
-        REQUIRE(p.Start("n", "a", "n") == 0);
 		REQUIRE(InjectDll(p.pid, testDllPath, NULL, REFLECTIVE_INJECTION, CREATE_REMOTE_THREAD, false, debug) == true);
     }
 }
@@ -382,7 +398,7 @@ void ResetEtwEvent() {
 void TestDllInjection(Injection injectionType, Executor execType) {
     SUCCEED("Starting TestEXE..."); // force print of test headers
 
-    DllLoadedVerification verificationType;
+    DllLoadedVerification verificationType = DllLoadedVerification::TOOLHELP_MODULE_SNAPSHOT;
     bool testUnloading = false;
     switch (injectionType) {
     case Injection::LOADLIBRARY_INJECTION:
