@@ -47,11 +47,11 @@ int GetLargestPrimeBelow(int m) {
     return maxP;
 }
 
-// dedicated and mostly busy thread to get high score and cross usermode kernelmode often 
+// dedicated busy thread to get high score and be ready for special queueAPC 
 DWORD WINAPI BusyWorkerThread(LPVOID lpParam) {
     printf("[+] TestEXE: APC-queueable worker thread tid=%i started...\n", GetCurrentThreadId());
     volatile int p = 0;
-    while (true) { Sleep(50); p = GetLargestPrimeBelow(1000000); }
+    while (true) { p = GetLargestPrimeBelow(1000000); }
     return 0;
 }
 
