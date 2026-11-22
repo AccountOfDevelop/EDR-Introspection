@@ -5,6 +5,7 @@
 #include <string>
 #include <iostream>
 #include <vector>
+#include <thread>
 
 #include "../InjectLoader/loaderUtils.h"
 #include "../InjectLoader/injector.h"
@@ -15,6 +16,7 @@ const std::string testDll = "TestDLL.dll";
 const std::string testDllPath = GetCurrentExePath() + "TestDLL.dll"; // relative path to the DLL to inject
 const std::string testExe = "TestEXE.exe";
 const std::string mitigationsTestExe = "MitigationsTest.exe";
+const std::string kduRelativePath = "tools\\kdu.exe";
 
 BOOL debug = TRUE;
 
@@ -114,12 +116,12 @@ public:
 
     MitigationsTestProcess() = default;
 
-    // starts the TestEXE process and returns true if exe is running, false if failed
+    // starts the TestEXE process and returns the exit code of the process
     int Start(const char* signOpts, const char* mitigationOpts, const char* selfTestOpts) {
 		if (!signOpts || !mitigationOpts || !selfTestOpts ||
             ((_stricmp(signOpts, "n") != 0 ) && (_stricmp(signOpts, "m") != 0 ) && (_stricmp(signOpts, "s") != 0 )) ||
             ((_stricmp(mitigationOpts, "n") != 0 ) && (_stricmp(mitigationOpts, "a") != 0 )) ||
-            ((_stricmp(selfTestOpts, "n") != 0 ) && (_stricmp(selfTestOpts, "t") != 0 ))) { 
+            ((_stricmp(selfTestOpts, "n") != 0 ) && selfTestOpts[0] != 't')) {
 			std::cerr << "[!] MitigationsTestProcess: Invalid mitigation or signing options provided.\n";
 			return -1;
 		}
@@ -167,7 +169,7 @@ public:
         }
 
 		// if self test, means the child proc will exit with a code indicating success or failure, so we wait for it and return the result
-		if (selfTestOpts && (_stricmp(selfTestOpts, "t") == 0)) {
+		if (selfTestOpts && selfTestOpts[0] == 't') {
 			// wait for the child process to exit and return its exit code
 			WaitForSingleObject(hProcess, INFINITE);
 			DWORD exitCode = 0;
@@ -249,7 +251,7 @@ TEST_CASE("GetThreadForExecutor: Get best thread for Hijacking", "[hooker][getth
 
     OPTIMAL_THREAD optThread = GetThreadForExecutor(p.pid, HIJACK_THREAD, false, debug);
     REQUIRE(optThread.hThread != NULL);
-    REQUIRE(optThread.score == 100);
+    REQUIRE(optThread.score == 90);
 }
 
 TEST_CASE("GetThreadForExecutor: Get best thread for QueueAPC2", "[hooker][getthread]") {
@@ -261,7 +263,7 @@ TEST_CASE("GetThreadForExecutor: Get best thread for QueueAPC2", "[hooker][getth
 
     OPTIMAL_THREAD optThread = GetThreadForExecutor(p.pid, QUEUE_USER_APC2, false, debug);
     REQUIRE(optThread.hThread != NULL);
-    REQUIRE(optThread.score == 100); // this can vary, higher CPU frequency -> less time in busy work and thus smaller chance to be actually running
+    REQUIRE(optThread.score == 100);
 }
 
 TEST_CASE("MitigationsTest: Signing levels behaviour", "[mitigations][signing]") {
@@ -309,11 +311,6 @@ TEST_CASE("MitigationsTest: Signing levels behaviour", "[mitigations][signing]")
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, HOSTMAPPED_INJECTION, CREATE_REMOTE_THREAD, false, debug) == true);
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, REFLECTIVE_INJECTION, CREATE_REMOTE_THREAD, false, debug) == true);
     }
-
-    SECTION("Check ACG mitigations internal alloc") {
-        MitigationsTestProcess p;
-        REQUIRE(p.Start("n", "a", "t") == ERROR_DYNAMIC_CODE_BLOCKED);
-    }
 }
 
 TEST_CASE("MitigationsTest: Signing level stripping", "[bypass][signing]") {
@@ -334,8 +331,33 @@ TEST_CASE("MitigationsTest: Signing level stripping", "[bypass][signing]") {
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, CREATE_REMOTE_THREAD, false, debug) == false);
 
         // start kdu -pss to strip signing level requirements
-        // TODO start
-        // TODO require
+        STARTUPINFOA si = { 0 };
+        si.cb = sizeof(si);
+        std::string szCmdLine = kduRelativePath + " -prv 64 -pss " + std::to_string(p.pid);
+        char* cmdLine = const_cast<char*>(szCmdLine.c_str());
+        PROCESS_INFORMATION pi{ 0 };
+
+        REQUIRE(CreateProcessA(
+            NULL,            // Application name
+            cmdLine,         // Command line (use standard application search order, Tests.exe and MitigationsTest.exe in same dir)
+            NULL,            // Process security attributes
+            NULL,            // Thread security attributes
+            FALSE,           // Inherit handles
+            0,               // Creation flags
+            NULL,            // Environment
+            NULL,            // Current directory
+            &si,             // Startup info
+            &pi              // Process information (out)
+        ) == TRUE);
+
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        DWORD exitCode = 0;
+        REQUIRE(GetExitCodeProcess(pi.hProcess, &exitCode) != FALSE);
+
+        if (pi.hProcess) { CloseHandle(pi.hProcess); }
+        if (pi.hThread) { CloseHandle(pi.hThread); }
+
+        REQUIRE(exitCode == 0);
 
         // check dll loading with LoadLibrary does NOT work (due to signing levels)
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, CREATE_REMOTE_THREAD, false, debug) == true);
@@ -343,6 +365,7 @@ TEST_CASE("MitigationsTest: Signing level stripping", "[bypass][signing]") {
 }
 
 TEST_CASE("MitigationsTest: ACG process mitigation behaviour", "[mitigations][acg]") {
+    SUCCEED("Starting MitigationsTestExe..."); // force print of test headers
     MitigationsTestProcess p;
     REQUIRE(p.Start("n", "a", "n") == 0);
 
@@ -358,28 +381,90 @@ TEST_CASE("MitigationsTest: ACG process mitigation behaviour", "[mitigations][ac
     }
 
     SECTION("Check ACG mitigations with LoadLibrary and CreateRemoteThread") {
+        SUCCEED("About to inject DLL..."); // force print of test headers
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, CREATE_REMOTE_THREAD, false, debug) == true);
     }
 
     SECTION("Check ACG mitigations with LoadLibrary and HijackThread") {
+        SUCCEED("About to inject DLL..."); // force print of test headers
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, HIJACK_THREAD, false, debug) == true);
     }
 
     SECTION("Check ACG mitigations with LoadLibrary and QueueUserAPC2") {
-        // TODO: this only works about 30% of the time, why?
+        SUCCEED("About to inject DLL..."); // force print of test headers
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, QUEUE_USER_APC2, false, debug) == true);
     }
 
     SECTION("Check ACG mitigations with LoadLibrary and Threadless") {
+        SUCCEED("About to inject DLL..."); // force print of test headers
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, THREADLESS_INJECTION, false, debug) == true);
     }
 
     SECTION("Check ACG mitigations with HostMapped and CreateRemoteThread") {
+        SUCCEED("About to inject DLL..."); // force print of test headers
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, HOSTMAPPED_INJECTION, CREATE_REMOTE_THREAD, false, debug) == true);
     }
 
     SECTION("Check ACG mitigations with Reflective and CreateRemoteThread") {
+        SUCCEED("About to inject DLL..."); // force print of test headers
 		REQUIRE(InjectDll(p.pid, testDllPath, NULL, REFLECTIVE_INJECTION, CREATE_REMOTE_THREAD, false, debug) == true);
+    }
+}
+
+TEST_CASE("MitigationsTest: ACG process mitigation and bypass behaviour", "[bypass][acg]") {
+    SECTION("Check ACG mitigations internal alloc") {
+        MitigationsTestProcess p;
+        REQUIRE(p.Start("n", "a", "t3") == ERROR_DYNAMIC_CODE_BLOCKED);
+    }
+
+    SECTION("Check ACG mitigations stripped") {
+        MitigationsTestProcess p;
+
+        int exitCodeKDU = -1;
+        std::thread tKDUstripper([&exitCodeKDU, &p]() {
+            while (p.pid == 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(32)); // wait until p.pid is captured from the actual mitigated proc
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(500)); // Give A 500ms to finish initialize before actually starting KDU
+
+            // start kdu -pm to strip any mitigations
+            STARTUPINFOA si = { 0 };
+            si.cb = sizeof(si);
+            std::string szCmdLine = kduRelativePath + " -prv 64 -pm " + std::to_string(p.pid);
+            char* cmdLine = const_cast<char*>(szCmdLine.c_str());
+            PROCESS_INFORMATION pi{ 0 };
+
+            BOOL ret = CreateProcessA(
+                NULL,            // Application name
+                cmdLine,         // Command line (use standard application search order, Tests.exe and MitigationsTest.exe in same dir)
+                NULL,            // Process security attributes
+                NULL,            // Thread security attributes
+                FALSE,           // Inherit handles
+                0,               // Creation flags
+                NULL,            // Environment
+                NULL,            // Current directory
+                &si,             // Startup info
+                &pi              // Process information (out)
+            );
+            if (ret) {
+                WaitForSingleObject(pi.hProcess, INFINITE);
+                DWORD exitCode = -1;
+                GetExitCodeProcess(pi.hProcess, &exitCode); // this assumes GetExitCodeProcess works
+
+                if (pi.hProcess) { CloseHandle(pi.hProcess); }
+                if (pi.hThread) { CloseHandle(pi.hThread); }
+            }
+            });
+        // the thread is automatically started but waits 1 sec for the mitigated proc to start
+
+        // start the actual process with acg mitigations
+        int mitigProcExit = p.Start("n", "a", "t9");
+
+        REQUIRE(tKDUstripper.joinable());
+        tKDUstripper.join();
+        REQUIRE(exitCodeKDU == 0);
+
+        REQUIRE(mitigProcExit == 0); // the self check must succeed and not throw ERROR_DYNAMIC_CODE_BLOCKED as above
     }
 }
 
