@@ -108,9 +108,10 @@ void continually_check_signing_level() {
 }
 
 // the return is the exit code of the test process
-int do_self_test(MitigationOptions opts) {
-
-	Sleep(500); // give a test process time to capture the pid and handle of this protected child proc
+int do_self_test(MitigationOptions opts, int delay) {
+	
+	// give a test process time to capture the pid and handle of this protected child proc
+	Sleep(delay*1000); // also, give time for e.g. KDU to strip the mitigations
 
 	// check that the mitigations are active
 	if (opts == MITOPT_ACG) {
@@ -173,11 +174,11 @@ int GetLargestPrimeBelow(int m) {
 	return maxP;
 }
 
-// dedicated and mostly busy thread to get high score and cross usermode kernelmode often 
+// dedicated busy thread to get high score and be ready for special queueAPC
 DWORD WINAPI BusyWorkerThread(LPVOID lpParam) {
 	printf("[+] TestEXE: APC-queueable worker thread tid=%i started...\n", GetCurrentThreadId());
 	volatile int p = 0;
-	while (true) { Sleep(50); p = GetLargestPrimeBelow(1000000); }
+	while (true) { p = GetLargestPrimeBelow(1000000); }
 	return 0;
 }
 
@@ -187,7 +188,7 @@ int main(int argc, char* argv[]) {
 		printf("[!] Usage: %s <Signing Options> <Mitigation Options> <Self Test> <reserved_for_child_proc>\n", argv[0]);
 		printf("[!]   Signing Options: <s> for StoreSignedOnly, <m> for MicrosoftSignedOnly, <n> for No Signing\n");
 		printf("[!]   Mitigation Options: <a> for ACG, <n> for No Mitigation\n");
-		printf("[!]   Self Test: <t> to run self-test, <n> to skip\n");
+		printf("[!]   Self Test: <tx> to run self-test after x sec, <n> to skip\n");
 		return 1;
 	}
 
@@ -208,8 +209,12 @@ int main(int argc, char* argv[]) {
 			printf("[+] MitigationsTest: SetProcessMitigationPolicy ACG succeeded\n");
 		}
 
-		if (strcmp(argv[3], "t") == 0) { // and check if in child proc and child proc should also be self-test
-			return do_self_test(mitOpts);
+		if (argv[3][0] == 't') { // and check if in child proc and child proc should also be self-test
+			int delay = 3;
+			if (std::strlen(argv[3]) > 1) {
+				delay = std::stoi(&argv[3][1]);
+			}
+			return do_self_test(mitOpts, delay);
 		}
 
 		// start the hijackable and busy worker threads
