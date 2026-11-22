@@ -399,8 +399,21 @@ typedef enum _KWAIT_REASON {
     WrDelayExecution = 11,
     WrSuspended = 12,
     WrUserRequest = 13,      // Win32 Message Pump (win32k)
-    WrQueue = 19             // ThreadPool / IOCP Queue
+    WrQueue = 15             // ThreadPool / IOCP Queue
 } KWAIT_REASON;
+
+typedef enum _KTHREAD_STATE {
+    Initialized, 
+    Ready,
+    Running,
+    Standby,
+    Terminated,
+    Waiting,
+    Transition,
+    DeferredReady,
+    GateWait,
+    WaitingForProcessInSwap
+} KTHREAD_STATE;
 
 typedef struct _SYSTEM_THREAD_INFORMATION_LITE {
     LARGE_INTEGER KernelTime;
@@ -423,15 +436,18 @@ int EvaluateThreadScoreForHijacking(ULONG threadState, KWAIT_REASON waitReason) 
     // State 5 = Waiting (Safe to suspend and modify register context)
     if (threadState == 5) {
         switch (waitReason) {
+        case Suspended:
+            return 100; // This is what I want to do anyways
+
         case DelayExecution:
         case WrDelayExecution:
-            return 100; // Safest (Timer guaranteed to expire)
+            return 90; // Timer should expire
 
         case WrUserRequest:
             return 80;  // GUI Message loop
 
         case WrQueue:
-            return 60;  // ThreadPool worker
+            return 50;  // ThreadPool worker
 
         case UserRequest:
         case Executive:
@@ -444,7 +460,7 @@ int EvaluateThreadScoreForHijacking(ULONG threadState, KWAIT_REASON waitReason) 
     }
     // State 2 = Running, State 1 = Ready
     else if (threadState == 2 || threadState == 1) {
-        return 10; // Reckless for hijacking (Risk of corrupting active execution state)
+        return 60; // This should work, but hijacking shellcode must make sure to store and restore everything
     }
 
     return 0;
@@ -452,7 +468,7 @@ int EvaluateThreadScoreForHijacking(ULONG threadState, KWAIT_REASON waitReason) 
 
 // Scoring logic specifically for QueueUserAPC / Special User APCs
 int EvaluateThreadScoreForQueueAPC2(ULONG threadState, KWAIT_REASON waitReason) {
-    // State 2 = Running, State 1 = Ready -> active threads frequently make user/kernel transitions, triggering APCs quickly
+    // State 2 = Running, State 1 = Ready -> active threads should cross back into user-mode -> trigger APC
     if (threadState == 2 || threadState == 1) {
         return 100;
     }
@@ -468,7 +484,7 @@ int EvaluateThreadScoreForQueueAPC2(ULONG threadState, KWAIT_REASON waitReason) 
 
         case DelayExecution:
         case WrDelayExecution:
-            return 30; // Risky: May sit in a long non-alertable Sleep()
+            return 40; // Risky: May sit in a long non-alertable Sleep()
 
         case UserRequest:
         case Executive:
