@@ -339,7 +339,7 @@ TEST_CASE("MitigationsTest: Signing level stripping", "[bypass][signing]") {
 
         REQUIRE(CreateProcessA(
             NULL,            // Application name
-            cmdLine,         // Command line (use standard application search order, Tests.exe and MitigationsTest.exe in same dir)
+            cmdLine,         // Command line (use standard application search order, Tests.exe and kdu.exe in same dir)
             NULL,            // Process security attributes
             NULL,            // Thread security attributes
             FALSE,           // Inherit handles
@@ -357,9 +357,9 @@ TEST_CASE("MitigationsTest: Signing level stripping", "[bypass][signing]") {
         if (pi.hProcess) { CloseHandle(pi.hProcess); }
         if (pi.hThread) { CloseHandle(pi.hThread); }
 
-        REQUIRE(exitCode == 0);
+		REQUIRE(exitCode == TRUE); // kdu returns (exists) with TRUE (1) if it successfully stripped the mitigations
 
-        // check dll loading with LoadLibrary does NOT work (due to signing levels)
+        // check dll loading with LoadLibrary DOES work (stripped signing levels)
         REQUIRE(InjectDll(p.pid, testDllPath, NULL, LOADLIBRARY_INJECTION, CREATE_REMOTE_THREAD, false, debug) == true);
     }
 }
@@ -420,7 +420,7 @@ TEST_CASE("MitigationsTest: ACG process mitigation and bypass behaviour", "[bypa
     SECTION("Check ACG mitigations stripped") {
         MitigationsTestProcess p;
 
-        int exitCodeKDU = -1;
+        DWORD exitCodeKDU = -1;
         std::thread tKDUstripper([&exitCodeKDU, &p]() {
             while (p.pid == 0) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(32)); // wait until p.pid is captured from the actual mitigated proc
@@ -436,7 +436,7 @@ TEST_CASE("MitigationsTest: ACG process mitigation and bypass behaviour", "[bypa
 
             BOOL ret = CreateProcessA(
                 NULL,            // Application name
-                cmdLine,         // Command line (use standard application search order, Tests.exe and MitigationsTest.exe in same dir)
+                cmdLine,         // Command line (use standard application search order, Tests.exe and kdu.exe in same dir)
                 NULL,            // Process security attributes
                 NULL,            // Thread security attributes
                 FALSE,           // Inherit handles
@@ -448,23 +448,21 @@ TEST_CASE("MitigationsTest: ACG process mitigation and bypass behaviour", "[bypa
             );
             if (ret) {
                 WaitForSingleObject(pi.hProcess, INFINITE);
-                DWORD exitCode = -1;
-                GetExitCodeProcess(pi.hProcess, &exitCode); // this assumes GetExitCodeProcess works
+                GetExitCodeProcess(pi.hProcess, &exitCodeKDU); // this assumes GetExitCodeProcess works
 
                 if (pi.hProcess) { CloseHandle(pi.hProcess); }
                 if (pi.hThread) { CloseHandle(pi.hThread); }
             }
-            });
+        });
         // the thread is automatically started but waits 1 sec for the mitigated proc to start
 
         // start the actual process with acg mitigations
-        int mitigProcExit = p.Start("n", "a", "t9");
+        int mitigProcExit = p.Start("n", "a", "t5");
 
         REQUIRE(tKDUstripper.joinable());
         tKDUstripper.join();
-        REQUIRE(exitCodeKDU == 0);
-
         REQUIRE(mitigProcExit == 0); // the self check must succeed and not throw ERROR_DYNAMIC_CODE_BLOCKED as above
+		REQUIRE(exitCodeKDU == TRUE); // kdu returns (exists) with TRUE (1) if it successfully stripped the mitigations
     }
 }
 
